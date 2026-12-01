@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>アンフォロー消化リスト</title>
+<style>
+  * { box-sizing: border-box; min-width: 0; }
+  [hidden] { display: none !important; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #faf7f8; color: #222; -webkit-tap-highlight-color: transparent; }
+  h1 { font-size: 15px; margin: 0; color: #888; }
+  .big { display: flex; align-items: baseline; gap: 6px; margin: 2px 0 8px; }
+  .big b { font-size: clamp(64px, 20vw, 96px); line-height: .95; color: #e75480; font-variant-numeric: tabular-nums; }
+  .big span { font-size: 22px; font-weight: 800; color: #999; }
+  .bar { height: 12px; background: #f0e3e8; border-radius: 99px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: #e75480; width: 0%; transition: width .3s; }
+  .clear { display: none; margin: 10px 0 0; padding: 12px; border-radius: 12px; background: #e75480; color: #fff; font-weight: 900; font-size: 20px; text-align: center; }
+  .cleared .clear { display: block; }
+  .cleared .big b { color: #222; }
+  .sub { color: #777; font-size: 13px; margin: 10px 0 12px; }
+  .tools { position: sticky; top: 0; z-index: 5; background: #faf7f8; display: flex; gap: 8px; align-items: center; padding: 8px 0; flex-wrap: wrap; border-bottom: 1px solid #eee; }
+  .tools input { padding: 8px; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; width: 110px; }
+  button { font: inherit; border: 1px solid #e75480; background: #fff; color: #e75480; border-radius: 999px; padding: 8px 14px; font-size: 13px; cursor: pointer; min-height: 38px; }
+  button.on { background: #e75480; color: #fff; }
+  .msg { font-size: 13px; color: #888; }
+  .msg.err { color: #c00; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  h2 span { color: #999; font-weight: normal; font-size: 12px; }
+  .row { position: relative; margin-bottom: 6px; }
+  .row a { display: flex; align-items: center; gap: 10px; background: #fdeef3; border: 1px solid #f6d9e3; border-radius: 10px; padding: 12px; padding-right: 70px; color: #222; text-decoration: none; min-height: 56px; }
+  .row .nm { flex: 1; }
+  .row .nm b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .nm span { font-size: 12px; color: #888; }
+  .row .go { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 13px; color: #e75480; font-weight: 700; pointer-events: none; }
+  .row.done a { background: #f1eff0; border-color: #eee; color: #999; }
+  .row.done .nm b { text-decoration: line-through; }
+  .row.done .go { display: none; }
+  .row.wait a { opacity: .6; }
+  .undo { display: none; position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: #888; border-color: #ddd; }
+  .row.done .undo { display: block; }
+  .by { font-size: 11px; color: #aaa; }
+  .retry { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 99px; background: #fff3cd; color: #8a6100; font-size: 11px; font-weight: 700; }
+  .synced { font-size: 12px; color: #999; }
+  .gate { max-width: 360px; margin: 40px auto; display: grid; gap: 10px; }
+  .gate input { padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="gate" class="gate" hidden>
+  <h1>合言葉を入れてください</h1>
+  <input id="passIn" type="password" autocomplete="current-password">
+  <div style="font-size:14px;color:#666;">あなたは？</div>
+  <div style="display:flex;gap:8px;"><button id="gateK" type="button" style="flex:1;font-size:16px;">K</button><button id="gateT" type="button" style="flex:1;font-size:16px;">T</button></div>
+  <button id="passBtn" class="on">開く</button>
+  <span class="msg err" id="gateMsg"></span>
+</div>
+
+<div id="app" hidden>
+  <header id="head">
+    <h1>@toshin_meibutu 片思いアンフォロー</h1>
+    <div class="big"><b id="todayCount">-</b><span>/ 10 本日</span></div>
+    <div class="bar"><i id="todayBar"></i></div>
+    <p class="clear">本日のアンフォロー完了！</p>
+    <div class="sub">全体 残り <b id="remainCount">-</b> ・ 完了 <b id="doneCount">-</b></div><div class="synced" id="synced"></div>
+  </header>
+  <div class="tools">
+    <span id="whoLabel" style="font-size:13px;color:#888;"></span><button id="resetId" type="button">変更</button>
+    <button id="toggleOpen">未完了だけ表示</button>
+    <button id="nextBtn">次の未完了へ</button>
+    <span class="msg" id="msg"></span>
+  </div>
+  <div id="list"></div>
+</div>
+
+<script>
+{
+const API = "https://script.google.com/macros/s/AKfycbzmksZuNEBFnK2_9FOaaGLGvosI3YbsSemzqnuvL89KtZLeuqqYksxICViPVySE5Io/exec";
+const SET_SIZE = 10, GOAL = 10, POLL_MS = 30000;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+             set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+let synced = "", items = [], onlyOpen = false, pass = ls.get("pass") || "";
+const pending = new Map(); // handle -> 送信中の状態（ポーリングで上書きしない）
+
+let by = ls.get("by") || "";
+function paintWho() { $("gateK").classList.toggle("on", by === "K"); $("gateT").classList.toggle("on", by === "T"); }
+$("gateK").addEventListener("click", () => { by = "K"; paintWho(); });
+$("gateT").addEventListener("click", () => { by = "T"; paintWho(); });
+$("resetId").addEventListener("click", () => { try { localStorage.clear(); } catch (e) {} location.reload(); });
+
+function setMsg(t, err) { $("msg").textContent = t; $("msg").classList.toggle("err", !!err); }
+
+async function load() {
+  try {
+    const r = await fetch(API + "?pass=" + encodeURIComponent(pass), { cache: "no-store" });
+    const data = await r.json();
+    if (data.ok === false) { showGate(data.error || "合言葉が違います"); return; }
+    items = data.items || [];
+    synced = data.synced_at || "";
+    for (const [h, st] of pending) { const it = items.find(i => i.handle === h); if (it) Object.assign(it, st); }
+    $("gate").hidden = true; $("app").hidden = false; $("whoLabel").textContent = "記録: " + by;
+    render();
+  } catch (e) { setMsg("読み込み失敗（通信）", true); }
+}
+
+function showGate(m) { $("app").hidden = true; $("gate").hidden = false; $("gateMsg").textContent = m || ""; }
+$("passBtn").addEventListener("click", () => {
+  if (!by) { $("gateMsg").textContent = "K か T を選んでください"; return; }
+  pass = $("passIn").value.trim(); ls.set("pass", pass); ls.set("by", by); load();
+});
+$("passIn").addEventListener("keydown", e => { if (e.key === "Enter") $("passBtn").click(); });
+
+function isToday(iso) {
+  if (!iso) return false;
+  const d = new Date(iso), n = new Date();
+  return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+}
+
+function render() {
+  // pending/done … ボードに出す。unfollowed … 前回の更新で解除を確認済み（一覧には出さず件数だけ数える）
+  const board = items.filter(i => i.status === "pending" || i.status === "done");
+  const history = items.filter(i => i.status === "done" || i.status === "unfollowed");
+  const today = history.filter(i => isToday(i.done_at)).length;
+  const left = board.filter(i => i.status === "pending").length;
+  $("todayCount").textContent = today;
+  $("todayBar").style.width = Math.min(100, today / GOAL * 100) + "%";
+  $("head").classList.toggle("cleared", today >= GOAL);
+  $("remainCount").textContent = left + "人";
+  $("doneCount").textContent = history.length + "人";
+  $("synced").textContent = synced ? "リスト更新: " + new Date(synced).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+
+  // セットはデータ側の set 番号でまとめる（更新のたびにサーバーで組み直し、次の更新まで固定）
+  const groups = new Map(), loose = [];
+  for (const i of board) { const n = Number(i.set) || 0; if (n > 0) { if (!groups.has(n)) groups.set(n, []); groups.get(n).push(i); } else loose.push(i); }
+  const sets = [...groups.keys()].sort((a, b) => a - b).map(n => ({ title: "セット" + n, list: groups.get(n) }));
+  if (loose.length) { // set 番号がない分（v4 で初回更新する前など）は並び順で10人ずつ
+    const extra = sets.length > 0;
+    for (let k = 0; k < loose.length; k += SET_SIZE) {
+      const n = k / SET_SIZE + 1;
+      sets.push({ title: extra ? "追加分" + (n > 1 ? n : "") : "セット" + n, list: loose.slice(k, k + SET_SIZE) });
+    }
+  }
+  $("list").innerHTML = sets.map(s => {
+    const sd = s.list.filter(i => i.status === "done").length;
+    const shown = onlyOpen ? s.list.filter(i => i.status !== "done") : s.list;
+    if (!shown.length) return "";
+    return "<h2>" + esc(s.title) + " <span>" + sd + " / " + s.list.length + "</span></h2>" +
+      shown.map(i => {
+        const d = i.status === "done";
+        const by = d && i.done_by ? '<div class="by">' + esc(i.done_by) + "</div>" : "";
+        const retry = !d && i.flag === "retry" ? '<span class="retry">まだフォロー中</span>' : "";
+        return '<div class="row' + (d ? " done" : "") + (pending.has(i.handle) ? " wait" : "") + '" data-handle="' + esc(i.handle) + '">' +
+          '<a href="https://www.instagram.com/' + encodeURIComponent(i.handle) + '/" target="_blank" rel="noopener">' +
+          '<div class="nm"><b>' + esc(i.name || i.handle) + '</b><span>@' + esc(i.handle) + "</span>" + retry + by + "</div></a>" +
+          '<span class="go">開く ›</span><button class="undo" type="button">戻す</button></div>';
+      }).join("");
+  }).join("") || "<p>対象はありません。</p>";
+}
+
+// 押した瞬間に色を変え、裏で送信。失敗したら元に戻す
+async function send(handle, action) {
+  const it = items.find(i => i.handle === handle);
+  if (!it || pending.has(handle)) return;
+  const prev = { status: it.status, done_at: it.done_at, done_by: it.done_by };
+  const next = action === "check"
+    ? { status: "done", done_at: new Date().toISOString(), done_by: by }
+    : { status: "pending", done_at: "", done_by: "" };
+  Object.assign(it, next); pending.set(handle, next); render();
+  try {
+    const res = await (await fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ action, handle, by: next.done_by || by, pass })
+    })).json();
+    if (!res.ok) throw new Error(res.error || "");
+    pending.delete(handle);
+    if (Array.isArray(res.items)) items = res.items;
+    setMsg("保存済み");
+  } catch (e) {
+    pending.delete(handle); Object.assign(it, prev);
+    setMsg("記録失敗" + (e.message ? ": " + e.message : "（通信）"), true);
+  }
+  render();
+}
+
+$("list").addEventListener("click", e => {
+  const row = e.target.closest(".row"); if (!row) return;
+  const h = row.dataset.handle, it = items.find(i => i.handle === h);
+  if (e.target.closest(".undo")) { send(h, "uncheck"); return; }
+  if (e.target.closest("a") && it && it.status !== "done") send(h, "check"); // 開くと同時に完了
+});
+
+$("toggleOpen").addEventListener("click", () => {
+  onlyOpen = !onlyOpen; $("toggleOpen").classList.toggle("on", onlyOpen); render();
+});
+$("nextBtn").addEventListener("click", () => {
+  const el = document.querySelector(".row:not(.done)");
+  if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+});
+
+// 画面を見ている間だけ同期。戻ってきたら即読み込み
+let timer = null;
+function startPoll() { clearInterval(timer); timer = setInterval(() => { if (!pending.size) load(); }, POLL_MS); }
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") { load(); startPoll(); } else clearInterval(timer);
+});
+
+paintWho();
+if (pass && by) load(); else showGate();
+startPoll();
+}
+</script>
+</body>
+</html>
