@@ -41,6 +41,25 @@
   .by { font-size: 11px; color: #aaa; }
   .retry { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 99px; background: #fff3cd; color: #8a6100; font-size: 11px; font-weight: 700; }
   .synced { font-size: 12px; color: #999; }
+  .log { margin: 12px 0 4px; padding: 14px; border-radius: 14px; border: 1px solid #eee; background: #fff; }
+  .log summary { cursor: pointer; font-weight: 800; font-size: 15px; list-style: none; display: flex; align-items: center; min-height: 30px; }
+  .log summary::-webkit-details-marker { display: none; }
+  .log summary::after { content: "開く"; margin-left: auto; font-size: 13px; color: #e75480; }
+  .log[open] summary::after { content: "閉じる"; }
+  .kp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 4px; }
+  .kp div { padding: 10px; border-radius: 12px; background: #fdeef3; }
+  .kp b { display: block; font-size: 22px; line-height: 1.1; color: #e75480; font-variant-numeric: tabular-nums; }
+  .kp span { font-size: 12px; color: #888; }
+  .who { font-size: 12px; color: #888; margin: 6px 0 0; }
+  .ch h3 { margin: 14px 0 6px; font-size: 13px; }
+  .cols { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 110px; border-bottom: 1px solid #eee; }
+  .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
+  .col i { display: block; width: 100%; max-width: 22px; border-radius: 4px 4px 0 0; background: #e75480; }
+  .col em { font-style: normal; font-size: 11px; font-weight: 700; line-height: 1.4; font-variant-numeric: tabular-nums; }
+  .ax { display: flex; gap: 3px; margin-top: 4px; }
+  .ax span { flex: 1; text-align: center; font-size: 11px; color: #999; white-space: nowrap; }
+  .goal { position: absolute; left: 0; right: 0; border-top: 2px dashed #222; opacity: .5; pointer-events: none; }
+  .goal span { position: absolute; left: 0; top: -17px; font-size: 11px; font-weight: 700; background: #fff; padding: 0 4px; }
   .gate { max-width: 360px; margin: 40px auto; display: grid; gap: 10px; }
   .gate input { padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; }
 </style>
@@ -62,6 +81,7 @@
     <div class="bar"><i id="todayBar"></i></div>
     <p class="clear">本日のアンフォロー完了！</p>
     <div class="sub">全体 残り <b id="remainCount">-</b> ・ 完了 <b id="doneCount">-</b></div><div class="synced" id="synced"></div>
+    <details class="log" id="logBox"><summary>アンフォロー記録</summary><div id="log"></div></details>
   </header>
   <div class="tools">
     <span id="whoLabel" style="font-size:13px;color:#888;"></span><button id="resetId" type="button">変更</button>
@@ -118,6 +138,39 @@ function isToday(iso) {
   return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
 }
 
+
+function dayKey(d) { return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
+function drawLog(history) {
+  const ts = history.filter(i => i.done_at).map(i => ({ d: new Date(i.done_at), by: i.done_by || "?" }));
+  const now = new Date(), tk = dayKey(now);
+  const days = [];
+  for (let k = 13; k >= 0; k--) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - k); days.push({ k: dayKey(d), l: (d.getMonth() + 1) + "/" + d.getDate(), n: 0 }); }
+  const idx = Object.fromEntries(days.map((d, k) => [d.k, k]));
+  const hrs = Array.from({ length: 24 }, () => ({ n: 0 })), per = {}, whoToday = {};
+  for (const x of ts) {
+    const k = dayKey(x.d); per[k] = (per[k] || 0) + 1;
+    if (k in idx) days[idx[k]].n++;
+    hrs[x.d.getHours()].n++;
+    if (k === tk) whoToday[x.by] = (whoToday[x.by] || 0) + 1;
+  }
+  const best = Object.values(per).reduce((a, b) => Math.max(a, b), 0), act = Object.keys(per).length;
+  const bars = (arr, lab, step, fromEnd, goal) => {
+    const m = Math.max(goal ? goal * 1.2 : 1, ...arr.map(x => x.n));
+    return '<div class="cols">' + (goal ? '<div class="goal" style="bottom:' + (goal / m * 85) + '%"><span>' + goal + "</span></div>" : "") +
+      arr.map(x => '<div class="col">' + (x.n ? "<em>" + x.n + "</em>" : "") + '<i style="height:' + (x.n / m * 85) + '%"></i></div>').join("") +
+      '</div><div class="ax">' + arr.map((x, k) => "<span>" + (((fromEnd ? arr.length - 1 - k : k) % step === 0) ? lab(x, k) : "") + "</span>").join("") + "</div>";
+  };
+  const who = Object.entries(whoToday).map(([w, n]) => esc(w) + " " + n + "人").join("・");
+  $("log").innerHTML =
+    '<div class="kp"><div><b>' + ts.length + '</b><span>累計</span></div><div><b>' + best + '</b><span>1日の最多</span></div><div><b>' +
+    (act ? Math.round(ts.length / act * 10) / 10 : 0) + "</b><span>1日平均</span></div></div>" +
+    (who ? '<p class="who">本日の内訳: ' + who + "</p>" : "") +
+    '<div class="ch"><h3>日別（直近14日）</h3>' + bars(days, x => esc(x.l), innerWidth < 420 ? 3 : 2, true, GOAL) + "</div>" +
+    '<div class="ch"><h3>時間帯別（全期間）</h3>' + bars(hrs, (x, k) => k + "時", 6, false, 0) + "</div>";
+}
+$("logBox").addEventListener("toggle", () => ls.set("logOpen", $("logBox").open ? "1" : ""));
+if (ls.get("logOpen")) $("logBox").open = true;
+
 function render() {
   // pending/done … ボードに出す。unfollowed … 前回の更新で解除を確認済み（一覧には出さず件数だけ数える）
   const board = items.filter(i => i.status === "pending" || i.status === "done");
@@ -129,6 +182,7 @@ function render() {
   $("head").classList.toggle("cleared", today >= GOAL);
   $("remainCount").textContent = left + "人";
   $("doneCount").textContent = history.length + "人";
+  drawLog(history);
   $("synced").textContent = synced ? "リスト更新: " + new Date(synced).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
 
   // セットはデータ側の set 番号でまとめる（更新のたびにサーバーで組み直し、次の更新まで固定）
