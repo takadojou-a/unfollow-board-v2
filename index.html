@@ -65,6 +65,8 @@
 </style>
 </head>
 <body>
+<div id="loading" class="gate"><h1>読み込み中…</h1></div>
+
 <div id="gate" class="gate" hidden>
   <h1>合言葉を入れてください</h1>
   <input id="passIn" type="password" autocomplete="current-password">
@@ -113,22 +115,28 @@ $("resetId").addEventListener("click", () => { try { localStorage.clear(); } cat
 function setMsg(t, err) { $("msg").textContent = t; $("msg").classList.toggle("err", !!err); }
 
 async function load() {
+  if ($("app").hidden) { $("gate").hidden = true; $("loading").hidden = false; }
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), 25000);
   try {
-    const r = await fetch(API + "?pass=" + encodeURIComponent(pass), { cache: "no-store" });
+    const r = await fetch(API + "?pass=" + encodeURIComponent(pass), { cache: "no-store", signal: ctl.signal });
     const data = await r.json();
     if (data.ok === false) { showGate(data.error || "合言葉が違います"); return; }
     items = data.items || [];
     synced = data.synced_at || "";
     for (const [h, st] of pending) { const it = items.find(i => i.handle === h); if (it) Object.assign(it, st); }
-    $("gate").hidden = true; $("app").hidden = false; $("whoLabel").textContent = "記録: " + by;
+    $("loading").hidden = true; $("gate").hidden = true; $("app").hidden = false; $("whoLabel").textContent = "記録: " + by;
     render();
-  } catch (e) { setMsg("読み込み失敗（通信）", true); }
+  } catch (e) {
+    if ($("app").hidden) showGate("読み込み失敗（通信）。時間をおいて「開く」をもう一度押してください");
+    else setMsg("読み込み失敗（通信）", true);
+  } finally { clearTimeout(to); }
 }
 
-function showGate(m) { $("app").hidden = true; $("gate").hidden = false; $("gateMsg").textContent = m || ""; }
+function showGate(m) { $("loading").hidden = true; $("app").hidden = true; $("gate").hidden = false; $("gateMsg").textContent = m || ""; }
 $("passBtn").addEventListener("click", () => {
   if (!by) { $("gateMsg").textContent = "K か T を選んでください"; return; }
-  pass = $("passIn").value.trim(); ls.set("pass", pass); ls.set("by", by); load();
+  const v = $("passIn").value.trim(); if (v) pass = v; ls.set("pass", pass); ls.set("by", by); load();
 });
 $("passIn").addEventListener("keydown", e => { if (e.key === "Enter") $("passBtn").click(); });
 
